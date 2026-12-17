@@ -23,7 +23,7 @@ from utils.perms import can_manage_ticket, is_bot_admin, is_raid_organizer
 
 logger = logging.getLogger("dofus-raid-bot.ticket")
 
-ONBOARDING_MUTABLE_STATUSES = {"pending", "guild_redirected", "guild_pending", "visitor_pending"}
+ONBOARDING_MUTABLE_STATUSES = {"pending", "guild_redirected", "guild_pending", "visitor_pending", "visitor_granted"}
 ONBOARDING_REVIEW_STATUSES = {"guild_pending", "visitor_pending"}
 
 DEFAULT_RULE_SECTIONS = (
@@ -355,7 +355,7 @@ class _JoinGuildButton(discord.ui.Button):
 class _VisitorButton(discord.ui.Button):
     def __init__(self, cog: "TicketCog"):
         super().__init__(
-            label="Accès marché",
+            label="Accès visiteur",
             style=discord.ButtonStyle.primary,
             custom_id="bebraid:onboarding_visitor",
         )
@@ -415,7 +415,7 @@ class _AdminGuildPathButton(discord.ui.Button):
 class _AdminVisitorPathButton(discord.ui.Button):
     def __init__(self, cog: "TicketCog"):
         super().__init__(
-            label="Diriger marché",
+            label="Diriger visiteur",
             style=discord.ButtonStyle.secondary,
             custom_id="bebraid:onboarding_admin_visitor",
         )
@@ -716,7 +716,7 @@ class TicketCog(commands.Cog):
         embed = discord.Embed(
             title="Bienvenue chez B&B",
             description=(
-                "Souhaites-tu rejoindre la guilde ou avoir accès au marché d'items ?"
+                "Souhaites-tu rejoindre la guilde ou obtenir l'accès visiteur ?"
             ),
             color=0x2ECC71,
         )
@@ -850,29 +850,33 @@ class TicketCog(commands.Cog):
         if choice == "guild":
             await self.start_guild_application(interaction)
             return
-        if ticket["status"] == "visitor_pending":
-            await interaction.response.send_message("La demande marché est déjà en attente.", ephemeral=True)
+        if choice != "visitor":
+            await interaction.response.send_message("Choix inconnu.", ephemeral=True)
             return
-        if ticket["status"] not in {"pending", "guild_pending"}:
+        if ticket["status"] == "visitor_granted":
+            await interaction.response.send_message("L'accès visiteur est déjà activé.", ephemeral=True)
+            return
+        if ticket["status"] not in {"pending", "guild_pending", "visitor_pending"}:
             await interaction.response.send_message("Cette demande ne peut plus être modifiée.", ephemeral=True)
             return
 
+        report = await self._grant_visitor_role(interaction.guild, ticket["user_id"])
         db.update_onboarding_ticket(
             interaction.channel_id,
             choice="visitor",
-            status="visitor_pending",
+            status="visitor_granted",
             application_pseudo=None,
             application_classes=None,
             application_goals=None,
         )
         await interaction.response.send_message(
             content=(
-                f"<@{ticket['user_id']}> demande l'accès au marché. "
-                "Un administrateur regardera ta demande. "
-                "Le bouton Accepter est réservé aux admins."
+                f"<@{ticket['user_id']}> a désormais l'accès visiteur.\n"
+                f"{report}\n"
+                "Un admin bot peut fermer le ticket avec le bouton ci-dessous."
             ),
             ephemeral=False,
-            view=OnboardingReviewView(self),
+            view=OnboardingCloseView(self),
         )
 
     async def redirect_onboarding_path(
@@ -920,24 +924,23 @@ class TicketCog(commands.Cog):
         if choice != "visitor":
             await interaction.response.send_message("Choix inconnu.", ephemeral=True)
             return
-        if ticket["status"] == "visitor_pending":
-            await interaction.response.send_message("La demande marché est déjà en attente.", ephemeral=True)
-            return
+        report = await self._grant_visitor_role(interaction.guild, ticket["user_id"])
         db.update_onboarding_ticket(
             interaction.channel_id,
             choice="visitor",
-            status="visitor_pending",
+            status="visitor_granted",
             application_pseudo=None,
             application_classes=None,
             application_goals=None,
         )
         await interaction.response.send_message(
             content=(
-                f"<@{ticket['user_id']}> est redirigé vers l'accès marché. "
-                "Un administrateur peut accepter ou refuser avec les boutons ci-dessous."
+                f"<@{ticket['user_id']}> est redirigé vers l'accès visiteur.\n"
+                f"{report}\n"
+                "Un admin bot peut fermer le ticket avec le bouton ci-dessous."
             ),
             ephemeral=False,
-            view=OnboardingReviewView(self),
+            view=OnboardingCloseView(self),
         )
 
     async def start_onboarding_accept(self, interaction: discord.Interaction) -> None:
@@ -999,7 +1002,7 @@ class TicketCog(commands.Cog):
             if ticket["choice"] == "visitor":
                 report = await self._grant_visitor_role(interaction.guild, ticket["user_id"])
                 status = "visitor_granted"
-                message = "Accès marché accepté."
+                message = "Accès visiteur accepté."
             else:
                 account_name = _parse_whois_account(whois_result or "")
                 if account_name is None:
@@ -1049,7 +1052,7 @@ class TicketCog(commands.Cog):
             status="rejected",
         )
         message = (
-            "Accès marché refusé."
+            "Accès visiteur refusé."
             if ticket["choice"] == "visitor"
             else "Candidature refusée."
         )
@@ -1088,8 +1091,8 @@ class TicketCog(commands.Cog):
             guild,
             user_id,
             db.get_guild_setting_int(guild.id, db.SETTING_VISITOR_ROLE),
-            missing_message="Aucun rôle visiteur marché configuré.",
-            reason="Accès marché demandé via ticket d'accueil",
+            missing_message="Aucun rôle visiteur configuré.",
+            reason="Accès visiteur demandé via ticket d'accueil",
         )
 
     async def _grant_role(

@@ -44,10 +44,11 @@ def test_onboarding_views_include_admin_close_button():
     guild_redirect_labels = [item.label for item in OnboardingGuildRedirectView(cog).children]
 
     assert "Clôturer le ticket" in choice_labels
+    assert "Accès visiteur" in choice_labels
     assert "Clôturer le ticket" in review_labels
     assert "Clôturer le ticket" in guild_redirect_labels
     assert "Diriger guilde" in review_labels
-    assert "Diriger marché" in review_labels
+    assert "Diriger visiteur" in review_labels
 
 
 def test_parse_whois_account_extracts_account_name():
@@ -163,7 +164,7 @@ async def test_add_members_sets_channel_permissions_and_reports_missing(tmp_path
 
 
 @pytest.mark.asyncio
-async def test_onboarding_visitor_choice_waits_for_admin_review(tmp_path):
+async def test_onboarding_visitor_choice_grants_role_without_admin_review(tmp_path):
     db.reset_for_tests(str(tmp_path / "t.db"))
     channel = FakeChannel(500)
     visitor = FakeMember(10)
@@ -179,12 +180,14 @@ async def test_onboarding_visitor_choice_waits_for_admin_review(tmp_path):
 
     ticket = db.get_onboarding_ticket_by_channel(channel.id)
     assert ticket["choice"] == "visitor"
-    assert ticket["status"] == "visitor_pending"
+    assert ticket["status"] == "visitor_granted"
     assert ticket["close_after"] is None
-    assert visitor.roles == []
-    assert "Un administrateur regardera ta demande" in interaction.response.messages[0][0]
-    assert "Le bouton Accepter est réservé aux admins" in interaction.response.messages[0][0]
-    assert interaction.response.messages[0][1]["view"] is not None
+    assert visitor.roles == [role]
+    message = interaction.response.messages[0][0]
+    assert "a désormais l'accès visiteur" in message
+    assert "Rôle attribué" in message
+    labels = [item.label for item in interaction.response.messages[0][1]["view"].children]
+    assert labels == ["Clôturer le ticket"]
 
 
 @pytest.mark.asyncio
@@ -257,9 +260,9 @@ async def test_onboarding_guild_can_switch_to_visitor_before_review(tmp_path):
 
     ticket = db.get_onboarding_ticket_by_channel(channel.id)
     assert ticket["choice"] == "visitor"
-    assert ticket["status"] == "visitor_pending"
+    assert ticket["status"] == "visitor_granted"
     assert ticket["application_pseudo"] is None
-    assert "demande l'accès au marché" in interaction.response.messages[0][0]
+    assert "a désormais l'accès visiteur" in interaction.response.messages[0][0]
 
 
 @pytest.mark.asyncio
@@ -344,10 +347,7 @@ async def test_onboarding_visitor_review_accepts_and_grants_visitor_role(tmp_pat
     db.create_onboarding_ticket(channel_id=channel.id, guild_id=guild.id, user_id=visitor.id)
     cog = TicketCog(FakeBot(channel=channel))
 
-    await cog.choose_onboarding_path(
-        FakeInteraction(user=visitor, guild=guild, channel=channel),
-        choice="visitor",
-    )
+    db.update_onboarding_ticket(channel.id, choice="visitor", status="visitor_pending")
     await cog.review_onboarding_request(
         FakeInteraction(user=admin, guild=guild, channel=channel),
         accepted=True,
@@ -384,7 +384,7 @@ async def test_admin_can_redirect_visitor_to_guild_application(tmp_path, monkeyp
     assert ticket["status"] == "guild_redirected"
     assert "redirigé vers la candidature guilde" in interaction.response.messages[0][0]
     labels = [item.label for item in interaction.response.messages[0][1]["view"].children]
-    assert labels == ["Rejoindre la guilde", "Diriger marché", "Clôturer le ticket"]
+    assert labels == ["Rejoindre la guilde", "Diriger visiteur", "Clôturer le ticket"]
 
 
 @pytest.mark.asyncio
@@ -410,9 +410,9 @@ async def test_admin_can_redirect_guild_application_to_visitor(tmp_path, monkeyp
 
     ticket = db.get_onboarding_ticket_by_channel(channel.id)
     assert ticket["choice"] == "visitor"
-    assert ticket["status"] == "visitor_pending"
+    assert ticket["status"] == "visitor_granted"
     assert ticket["application_pseudo"] is None
-    assert "redirigé vers l'accès marché" in interaction.response.messages[0][0]
+    assert "redirigé vers l'accès visiteur" in interaction.response.messages[0][0]
 
 
 @pytest.mark.asyncio
