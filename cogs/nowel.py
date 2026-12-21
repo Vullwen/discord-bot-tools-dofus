@@ -446,6 +446,46 @@ class NowelCog(commands.Cog):
         )
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
+    # ------------------------------------------------------------ /nowel refresh
+
+    @nowel.command(
+        name="refresh",
+        description="Rafraîchit tout de suite l'embed de l'event (organisateurs)",
+    )
+    async def refresh(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None:
+            await interaction.response.send_message("À utiliser dans un serveur.", ephemeral=True)
+            return
+        if not is_raid_organizer(interaction):
+            await interaction.response.send_message("Permission refusée.", ephemeral=True)
+            return
+
+        guild_id = interaction.guild.id
+        event = db.get_nowel_event(guild_id)
+        if event is None or event["revealed_at"] is not None:
+            await interaction.response.send_message(
+                "Aucun event de Nowel en cours.", ephemeral=True
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        before_stats = event["stats_updated_at"]
+        await self._process_event(event, datetime.now(PARIS), force=True)
+        updated = db.get_nowel_event(guild_id)
+
+        if updated["revealed_at"] is not None:
+            content = "🎁 Résultats de Nowel publiés dans le salon de l'event."
+        elif updated["stats_updated_at"] == before_stats:
+            content = (
+                "⚠️ Impossible de rafraîchir l'embed (message supprimé ou salon introuvable) : "
+                "relance `/nowel summon` dans le salon de l'event."
+            )
+        elif updated["closed_at"] is not None and event["closed_at"] is None:
+            content = "🕛 Votes clôturés et embed rafraîchi."
+        else:
+            content = "♻️ Embed de l'event rafraîchi."
+        await interaction.followup.send(content, ephemeral=True)
+
     # ------------------------------------------------------------- /nowel ban
 
     @nowel.command(name="ban", description="Exclut un compte de l'event (multi-comptes)")

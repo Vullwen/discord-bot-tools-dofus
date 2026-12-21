@@ -495,3 +495,50 @@ async def test_scheduler_reveals_even_without_any_vote(tmp_path):
     results = channel.sent[1]
     assert "Aucune belette n'a reçu de vote" in results.embed.description
     assert db.get_nowel_event(GUILD_ID)["revealed_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_refresh_command_is_admin_only_and_edits_immediately(tmp_path):
+    db.reset_for_tests(str(tmp_path / "t.db"))
+    channel = FakeChannel(100)
+    cog = NowelCog(FakeBot(channel=channel))
+    chef = FakeInteraction(user=_user(1, "Chef", admin=True), guild=_guild(), channel=channel)
+    await NowelCog.summon.callback(cog, chef)
+    announcement = channel.sent[0]
+    db.cast_nowel_vote(GUILD_ID, 2, 3)
+
+    denied = FakeInteraction(user=_user(2, "Belette"), guild=_guild(), channel=channel)
+    await NowelCog.refresh.callback(cog, denied)
+    assert denied.response.messages[0][0] == "Permission refusée."
+    assert announcement.edits == []
+
+    # moins d'une heure après la dernière MAJ : le refresh manuel édite quand même
+    admin = FakeInteraction(user=_user(1, "Chef", admin=True), guild=_guild(), channel=channel)
+    await NowelCog.refresh.callback(cog, admin)
+
+    assert len(announcement.edits) == 1
+    assert "**Votes exprimés :** 1" in announcement.edits[-1]["embed"].fields[0].value
+    assert admin.followup.messages[0][0].startswith("♻️")
+
+
+@pytest.mark.asyncio
+async def test_refresh_without_event_or_with_deleted_message(tmp_path):
+    db.reset_for_tests(str(tmp_path / "t.db"))
+    channel = FakeChannel(100)
+    cog = NowelCog(FakeBot(channel=channel))
+    chef = _user(1, "Chef", admin=True)
+
+    no_event = FakeInteraction(user=chef, guild=_guild(), channel=channel)
+    await NowelCog.refresh.callback(cog, no_event)
+    assert no_event.response.messages[0][0] == "Aucun event de Nowel en cours."
+
+    await NowelCog.summon.callback(
+        cog, FakeInteraction(user=chef, guild=_guild(), channel=channel)
+    )
+    # message supprimé côté Discord -> l'édition échoue et on le signale
+    message = channel.sent[0]
+    del channel._messages[message.id]
+
+    broken = FakeInteraction(user=chef, guild=_guild(), channel=channel)
+    await NowelCog.refresh.callback(cog, broken)
+    assert "Impossible de rafraîchir l'embed" in broken.followup.messages[0][0]

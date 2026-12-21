@@ -63,6 +63,7 @@ HELP_SECTIONS = (
             ("`/nowel summon`", "publie l'embed de l'event de Nowel dans le salon"),
             ("`/nowel vote`", "vote pour la belette la plus sage (un seul vote, définitif)"),
             ("`/nowel stats`", "graphique anonyme des votes (organisateurs)"),
+            ("`/nowel refresh`", "rafraîchit tout de suite l'embed de l'event (organisateurs)"),
             ("`/nowel ban` / `/nowel unban`", "exclut ou réintègre un compte (multi-comptes)"),
         ),
     ),

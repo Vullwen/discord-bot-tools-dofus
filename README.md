@@ -168,6 +168,9 @@ Le Papa Nowel veut déterminer quelle belette a été la plus sage de l'année.
   belette** du serveur. Le vote est secret, **unique et définitif** (impossible de
   changer d'avis), pas de vote pour soi-même ni pour un bot.
 - `/nowel stats` (organisateurs) : même graphique anonyme en éphémère.
+- `/nowel refresh` (organisateurs) : rafraîchit immédiatement l'embed de l'event
+  (graphique, clôture, et publication des résultats si l'heure est passée) sans
+  attendre le passage horaire.
 - Les votes ferment le **31 décembre à 23h59** (heure de Paris). Le **1er janvier
   à 10h00**, le bot publie les résultats dans le même salon : classement
   nominatif, mentions et avatar du gagnant (ex-aequo gérés).
