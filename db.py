@@ -421,14 +421,6 @@ def init(db_path: str = DB_PATH) -> None:
             created_at           TEXT NOT NULL
         );
 
-        CREATE TABLE IF NOT EXISTS nowel_participants (
-            guild_id      INTEGER NOT NULL,
-            user_id       INTEGER NOT NULL,
-            display_name  TEXT,
-            registered_at TEXT NOT NULL,
-            PRIMARY KEY (guild_id, user_id)
-        );
-
         CREATE TABLE IF NOT EXISTS nowel_votes (
             guild_id   INTEGER NOT NULL,
             voter_id   INTEGER NOT NULL,
@@ -544,8 +536,6 @@ def _create_indexes() -> None:
 
         CREATE INDEX IF NOT EXISTS idx_nowel_votes_target
             ON nowel_votes(guild_id, target_id);
-        CREATE INDEX IF NOT EXISTS idx_nowel_participants_guild
-            ON nowel_participants(guild_id, user_id);
         CREATE INDEX IF NOT EXISTS idx_nowel_bans_guild
             ON nowel_bans(guild_id, user_id);
         """
@@ -2593,7 +2583,6 @@ def start_nowel_edition(
 ) -> None:
     """Ouvre une nouvelle édition et remet inscriptions/votes à zéro."""
     conn = _db()
-    conn.execute("DELETE FROM nowel_participants WHERE guild_id = ?", (guild_id,))
     conn.execute("DELETE FROM nowel_votes WHERE guild_id = ?", (guild_id,))
     conn.execute("DELETE FROM nowel_bans WHERE guild_id = ?", (guild_id,))
     conn.execute(
@@ -2639,57 +2628,22 @@ def set_nowel_message(guild_id: int, channel_id: int, message_id: int) -> None:
     _db().commit()
 
 
-def add_nowel_participant(guild_id: int, user_id: int, display_name: Optional[str]) -> bool:
-    """Inscrit un membre. Renvoie True si l'inscription est nouvelle."""
-    cursor = _db().execute(
-        """
-        INSERT INTO nowel_participants (guild_id, user_id, display_name, registered_at)
-        VALUES (?, ?, ?, ?)
-        ON CONFLICT(guild_id, user_id) DO NOTHING
-        """,
-        (guild_id, user_id, display_name, _now_iso()),
-    )
-    _db().commit()
-    return cursor.rowcount > 0
+def cast_nowel_vote(guild_id: int, voter_id: int, target_id: int) -> bool:
+    """Enregistre le vote unique et définitif d'un votant.
 
-
-def is_nowel_participant(guild_id: int, user_id: int) -> bool:
-    row = _db().execute(
-        "SELECT 1 AS ok FROM nowel_participants WHERE guild_id = ? AND user_id = ?",
-        (guild_id, user_id),
-    ).fetchone()
-    return row is not None
-
-
-def list_nowel_participants(guild_id: int) -> list[sqlite3.Row]:
-    rows = _db().execute(
-        "SELECT * FROM nowel_participants WHERE guild_id = ? ORDER BY registered_at, user_id",
-        (guild_id,),
-    ).fetchall()
-    return list(rows)
-
-
-def count_nowel_participants(guild_id: int) -> int:
-    row = _db().execute(
-        "SELECT COUNT(*) AS n FROM nowel_participants WHERE guild_id = ?", (guild_id,)
-    ).fetchone()
-    return row["n"] if row else 0
-
-
-def set_nowel_vote(guild_id: int, voter_id: int, target_id: int) -> None:
-    """Enregistre le vote unique d'un inscrit (remplace le précédent)."""
+    Renvoie False si ce votant avait déjà voté (un vote ne se change pas).
+    """
     now = _now_iso()
-    _db().execute(
+    cursor = _db().execute(
         """
         INSERT INTO nowel_votes (guild_id, voter_id, target_id, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(guild_id, voter_id) DO UPDATE SET
-            target_id = excluded.target_id,
-            updated_at = excluded.updated_at
+        ON CONFLICT(guild_id, voter_id) DO NOTHING
         """,
         (guild_id, voter_id, target_id, now, now),
     )
     _db().commit()
+    return cursor.rowcount > 0
 
 
 def get_nowel_vote(guild_id: int, voter_id: int) -> Optional[sqlite3.Row]:
@@ -2707,14 +2661,15 @@ def count_nowel_votes(guild_id: int) -> int:
 
 
 def get_nowel_vote_counts(guild_id: int) -> dict[int, int]:
-    """Votes reçus par personne (cibles encore inscrites uniquement)."""
+    """Votes reçus par belette (les comptes exclus sont ignorés)."""
     rows = _db().execute(
         """
         SELECT v.target_id AS target_id, COUNT(*) AS n
         FROM nowel_votes v
-        JOIN nowel_participants p
-          ON p.guild_id = v.guild_id AND p.user_id = v.target_id
         WHERE v.guild_id = ?
+          AND v.target_id NOT IN (
+              SELECT b.user_id FROM nowel_bans b WHERE b.guild_id = v.guild_id
+          )
         GROUP BY v.target_id
         """,
         (guild_id,),
@@ -2759,15 +2714,10 @@ def ban_nowel_user(
 ) -> dict[str, int]:
     """Exclut un compte de l'event (multi-comptes) et annule ses votes.
 
-    Supprime : son inscription, son propre vote, et les votes qui visaient son
-    compte (leurs auteurs pourront voter à nouveau). Renvoie le décompte de ce
-    qui a été annulé.
+    Supprime : son propre vote, et les votes qui visaient son compte (leurs
+    auteurs pourront voter à nouveau). Renvoie le décompte de ce qui a été annulé.
     """
     conn = _db()
-    removed_participant = conn.execute(
-        "DELETE FROM nowel_participants WHERE guild_id = ? AND user_id = ?",
-        (guild_id, user_id),
-    ).rowcount
     removed_own_vote = conn.execute(
         "DELETE FROM nowel_votes WHERE guild_id = ? AND voter_id = ?",
         (guild_id, user_id),
@@ -2788,11 +2738,7 @@ def ban_nowel_user(
         (guild_id, user_id, reason, banned_by, _now_iso()),
     )
     conn.commit()
-    return {
-        "participant": removed_participant,
-        "own_vote": removed_own_vote,
-        "received_votes": removed_received,
-    }
+    return {"own_vote": removed_own_vote, "received_votes": removed_received}
 
 
 def unban_nowel_user(guild_id: int, user_id: int) -> bool:

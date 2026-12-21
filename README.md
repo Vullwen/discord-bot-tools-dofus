@@ -158,28 +158,27 @@ réservé aux raids.
 
 ### Event de Nowel
 
-Le Papa Nowel veut déterminer quel guildeux a été le plus sage de l'année.
+Le Papa Nowel veut déterminer quelle belette a été la plus sage de l'année.
 
-- `/nowel summon` : publie l'embed de l'event dans le salon courant (organisateurs).
+- `/nowel summon` (organisateurs) : publie l'embed de l'event dans le salon courant.
   L'embed affiche les règles, l'image de Papa Nowel (DofusDB 872), les échéances
-  et les statistiques anonymisées.
-- Les membres s'inscrivent avec le bouton **🎅 Se présenter** de l'embed.
-- `/nowel vote @membre` : vote pour une seule personne (obligatoirement inscrite,
-  pas soi-même). Le vote reste secret et peut être changé jusqu'à la clôture.
-- `/nowel stats` : affiche les statistiques anonymisées (aucun pseudo, aucune
-  mention) : inscrits, votes exprimés, nombre de personnes en tête, répartition.
-  Les statistiques de l'embed sont rafraîchies toutes les 60 minutes.
+  et un **graphique anonyme** des plus gros scores (barres + nombre de votes,
+  jamais de pseudo), rafraîchi toutes les 60 minutes.
+- Pas d'inscription : `/nowel vote @membre` permet de voter pour **n'importe quelle
+  belette** du serveur. Le vote est secret, **unique et définitif** (impossible de
+  changer d'avis), pas de vote pour soi-même ni pour un bot.
+- `/nowel stats` (organisateurs) : même graphique anonyme en éphémère.
 - Les votes ferment le **31 décembre à 23h59** (heure de Paris). Le **1er janvier
   à 10h00**, le bot publie les résultats dans le même salon : classement
   nominatif, mentions et avatar du gagnant (ex-aequo gérés).
 - `/nowel ban @membre [raison]` (organisateurs) : exclut un compte de l'event pour
-  empêcher les votes multi-comptes. Le compte exclu ne peut plus s'inscrire ni
-  voter, son inscription et son vote sont annulés, et les votes qui visaient son
-  compte aussi (leurs auteurs peuvent revoter). `/nowel unban @membre` réintègre
-  le compte. Les bans sont remis à zéro à chaque nouvelle édition.
+  empêcher les votes multi-comptes. Le compte exclu ne peut plus voter et les
+  votes qui le visaient sont annulés (leurs auteurs peuvent voter à nouveau).
+  `/nowel unban @membre` réintègre le compte. Les bans sont remis à zéro à chaque
+  nouvelle édition.
 
 Relancer `/nowel summon` pendant un event en cours reposte simplement l'embed
-ailleurs sans effacer les inscriptions ni les votes déjà enregistrés.
+ailleurs sans effacer les votes déjà enregistrés.
 
 ### Autres modules
 
