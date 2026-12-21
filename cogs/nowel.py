@@ -127,17 +127,15 @@ def nowel_event_embed(
             f"Le **Papa Nowel** veut déterminer quelle belette a été la plus sage "
             f"de **{year}**.\n\n"
             "**Comment voter ?**\n"
-            "• `/nowel vote @pseudo` : vote pour **n'importe quelle belette** du serveur, "
-            "pas besoin d'inscription.\n"
-            "• **Un seul vote par personne, et il est définitif** : impossible de changer d'avis.\n"
-            "• Un seul compte par personne : les comptes multiples sont exclus de l'event.\n\n"
+            "• `/nowel vote @pseudo` : vote pour **n'importe quelle belette** du serveur.\n"
+            "• *Vote définitif*\n\n"
             f"🕛 **Clôture des votes :** {format_dt_fr(close_at)}\n"
             f"🎁 **Résultats :** le {format_dt_fr(reveal_at)}"
         ),
         color=NOWEL_GREEN if closed else NOWEL_RED,
     )
     embed.add_field(
-        name="📊 Les votes en direct (anonyme)",
+        name="📊 Les votes en direct",
         value=f"{anonymous_bar_chart(counts)}\n**Votes exprimés :** {vote_count}",
         inline=False,
     )
@@ -439,7 +437,7 @@ class NowelCog(commands.Cog):
             return
         counts = db.get_nowel_vote_counts(guild_id)
         embed = discord.Embed(
-            title=f"📊 Nowel {_edition_year(event)} — votes anonymes",
+            title=f"📊 Nowel {_edition_year(event)} — les votes",
             description="\n".join(
                 anonymous_stats_lines(db.count_nowel_votes(guild_id), counts)
                 + ["", anonymous_bar_chart(counts)]

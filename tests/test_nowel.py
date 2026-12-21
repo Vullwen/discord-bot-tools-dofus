@@ -121,14 +121,18 @@ def test_event_embed_uses_papa_nowel_image_and_belettes_wording():
     assert NOWEL_IMAGE_URL == "https://api.dofusdb.fr/img/monsters/487.png"
     assert "Bonjour les belettes" in embed.description
     assert "/nowel vote" in embed.description
-    assert "pas besoin d'inscription" in embed.description
-    assert "définitif" in embed.description
+    assert "n'importe quelle belette" in embed.description
+    assert "Vote définitif" in embed.description
+    assert "inscription" not in embed.description
+    assert "compte multiple" not in embed.description
+    assert "changer d'avis" not in embed.description
     assert "sa pp" not in embed.description
     assert "31/12 à 23h59" in embed.description
     assert "01/01 à 10h00" in embed.description
     assert "60 min" not in embed.footer.text
     assert "MAJ" not in embed.footer.text
     field = embed.fields[0]
+    assert field.name == "📊 Les votes en direct"
     assert "vote(s) |" in field.value
     assert "**Votes exprimés :** 3" in field.value
     assert "<@" not in field.value
@@ -283,7 +287,7 @@ async def test_summon_and_stats_require_organizer(tmp_path):
     stats_admin = FakeInteraction(user=_user(1, "Chef", admin=True), guild=_guild(), channel=channel)
     await NowelCog.stats.callback(cog, stats_admin)
     embed = stats_admin.response.messages[0][1]["embed"]
-    assert "votes anonymes" in embed.title
+    assert "les votes" in embed.title
 
 
 @pytest.mark.asyncio
