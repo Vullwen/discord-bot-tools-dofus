@@ -160,7 +160,7 @@ def ranking_lines(ranking: Sequence[tuple[int, int, str]]) -> list[str]:
         for index, score in enumerate(distinct_scores)
     }
     return [
-        f"{medals[votes]} **{name}** (<@{user_id}>) — {votes} vote(s)"
+        f"{medals[votes]} **{name}** (<@{user_id}>) : {votes} vote(s)"
         for user_id, votes, name in ranking
         if votes > 0
     ]
@@ -182,7 +182,7 @@ def nowel_results_embed(
     winners = [row for row in ranking if top_votes > 0 and row[1] == top_votes]
 
     embed = discord.Embed(
-        title=f"🎁 Papa Nowel a rendu son verdict — les plus sages de {year}",
+        title=f"🎁 Papa Nowel a rendu son verdict : les plus sages de {year}",
         color=NOWEL_GOLD,
     )
     if not winners:
@@ -485,7 +485,7 @@ class NowelCog(commands.Cog):
 
         await interaction.response.send_message(
             f"✅ Ton vote pour **{membre.display_name}** est enregistré, il est définitif.\n"
-            f"Papa Nowel en prend bonne note 🎅 — résultats le {format_dt_fr(reveal_at)}.",
+            f"Papa Nowel en prend bonne note 🎅. Résultats le {format_dt_fr(reveal_at)}.",
             ephemeral=True,
         )
 
@@ -509,7 +509,7 @@ class NowelCog(commands.Cog):
             return
         counts = db.get_nowel_vote_counts(guild_id)
         embed = discord.Embed(
-            title=f"📊 Nowel {_edition_year(event)} — les votes",
+            title=f"📊 Nowel {_edition_year(event)} : les votes",
             description="\n".join(
                 anonymous_stats_lines(db.count_nowel_votes(guild_id), counts)
                 + ["", anonymous_bar_chart(counts)]
@@ -544,7 +544,7 @@ class NowelCog(commands.Cog):
         )
         lines = ranking_lines(ranking)
         embed = discord.Embed(
-            title=f"🔍 Nowel {_edition_year(event)} — votes nominatifs",
+            title=f"🔍 Nowel {_edition_year(event)} : votes nominatifs",
             description="\n".join(lines) if lines else "Aucun vote pour le moment.",
             color=NOWEL_GOLD,
         )
@@ -576,7 +576,7 @@ class NowelCog(commands.Cog):
         now = datetime.now(PARIS)
         edition_year, close_at, reveal_at = nowel_deadlines(now)
         embed = discord.Embed(
-            title="⚠️ Reset de l'event de Nowel — confirmation 1/2",
+            title="⚠️ Reset de l'event de Nowel (confirmation 1/2)",
             description=(
                 f"Cette action supprime **{db.count_nowel_votes(guild_id)} vote(s)** et "
                 f"**{len(db.list_nowel_bans(guild_id))} exclusion(s)**, remet les votes à zéro "
@@ -653,7 +653,7 @@ class NowelCog(commands.Cog):
             content=(
                 f"✅ Event de Nowel **{edition_year}** réinitialisé : "
                 f"{removed['votes']} vote(s) et {removed['bans']} exclusion(s) supprimés.\n"
-                f"Nouvelles dates — clôture {format_dt_fr(close_at)}, résultats {format_dt_fr(reveal_at)}."
+                f"Nouvelles dates : clôture {format_dt_fr(close_at)}, résultats {format_dt_fr(reveal_at)}."
             ),
             embed=None,
             view=None,
