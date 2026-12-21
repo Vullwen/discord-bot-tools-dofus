@@ -149,6 +149,23 @@ def nowel_event_embed(
     return embed
 
 
+def ranking_lines(ranking: Sequence[tuple[int, int, str]]) -> list[str]:
+    """Lignes de classement nominatif avec médailles par score distinct."""
+    distinct_scores: list[int] = []
+    for _, votes, _ in ranking:
+        if votes and votes not in distinct_scores:
+            distinct_scores.append(votes)
+    medals = {
+        score: (MEDALS[index] if index < len(MEDALS) else "🎄")
+        for index, score in enumerate(distinct_scores)
+    }
+    return [
+        f"{medals[votes]} **{name}** (<@{user_id}>) — {votes} vote(s)"
+        for user_id, votes, name in ranking
+        if votes > 0
+    ]
+
+
 def nowel_results_embed(
     event,
     ranking: Sequence[tuple[int, int, str]],
@@ -190,20 +207,7 @@ def nowel_results_embed(
             f"Papa Nowel n'a pas su départager les plus sages de **{year}** ! 🎅"
         )
 
-    distinct_scores: list[int] = []
-    for _, votes, _ in ranking:
-        if votes and votes not in distinct_scores:
-            distinct_scores.append(votes)
-    medals = {
-        score: (MEDALS[index] if index < len(MEDALS) else "🎄")
-        for index, score in enumerate(distinct_scores)
-    }
-
-    lines = []
-    for user_id, votes, name in ranking:
-        if votes == 0:
-            continue
-        lines.append(f"{medals[votes]} **{name}** (<@{user_id}>) — {votes} vote(s)")
+    lines = ranking_lines(ranking)
 
     embed.description = headline if not lines else headline + "\n\n" + "\n".join(lines)
     embed.add_field(
@@ -216,6 +220,74 @@ def nowel_results_embed(
     embed.set_thumbnail(url=NOWEL_IMAGE_URL)
     embed.set_footer(text=f"Votes clos le {format_dt_fr(close_at)} • Joyeux Nowel les belettes !")
     return embed
+
+
+# ------------------------------------------------------------------------ vues
+
+
+class _RevealNamesButton(discord.ui.Button):
+    """Bouton réservé aux organisateurs : affiche le classement nominatif."""
+
+    def __init__(self, cog: "NowelCog"):
+        super().__init__(
+            label="Désanonymiser",
+            emoji="🔍",
+            style=discord.ButtonStyle.secondary,
+        )
+        self.cog = cog
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        await self.cog.show_named_stats(interaction)
+
+
+class StatsView(discord.ui.View):
+    def __init__(self, cog: "NowelCog"):
+        super().__init__(timeout=600)
+        self.add_item(_RevealNamesButton(cog))
+
+
+class _ResetStepButton(discord.ui.Button):
+    def __init__(self, cog: "NowelCog", *, step: int):
+        label = "⚠️ Confirmer (1/2)" if step == 1 else "🚨 Confirmer définitivement (2/2)"
+        super().__init__(
+            label=label,
+            style=discord.ButtonStyle.danger if step == 2 else discord.ButtonStyle.primary,
+        )
+        self.cog = cog
+        self.step = step
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if self.step == 1:
+            await self.cog.confirm_reset_step_one(interaction)
+        else:
+            await self.cog.apply_reset(interaction)
+
+
+class _AbortResetButton(discord.ui.Button):
+    def __init__(self, cog: "NowelCog"):
+        super().__init__(label="❌ Annuler", style=discord.ButtonStyle.secondary)
+        self.cog = cog
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        await self.cog.abort_reset(interaction)
+
+
+class ResetConfirmView(discord.ui.View):
+    """Première confirmation du /nowel reset."""
+
+    def __init__(self, cog: "NowelCog"):
+        super().__init__(timeout=180)
+        self.add_item(_ResetStepButton(cog, step=1))
+        self.add_item(_AbortResetButton(cog))
+
+
+class ResetFinalConfirmView(discord.ui.View):
+    """Seconde confirmation du /nowel reset."""
+
+    def __init__(self, cog: "NowelCog"):
+        super().__init__(timeout=180)
+        self.add_item(_ResetStepButton(cog, step=2))
+        self.add_item(_AbortResetButton(cog))
 
 
 # -------------------------------------------------------------------------- cog
@@ -444,7 +516,148 @@ class NowelCog(commands.Cog):
             ),
             color=NOWEL_RED,
         )
+        await interaction.response.send_message(
+            embed=embed, view=StatsView(self), ephemeral=True
+        )
+
+    async def show_named_stats(self, interaction: discord.Interaction) -> None:
+        """Bouton « Désanonymiser » : classement nominatif, réservé aux organisateurs."""
+        if interaction.guild is None or not is_raid_organizer(interaction):
+            await interaction.response.send_message("Permission refusée.", ephemeral=True)
+            return
+        guild_id = interaction.guild.id
+        event = db.get_nowel_event(guild_id)
+        if event is None:
+            await interaction.response.send_message(
+                "Aucun event de Nowel en cours.", ephemeral=True
+            )
+            return
+
+        counts = db.get_nowel_vote_counts(guild_id)
+        names = await self._resolve_names(interaction.guild, counts.keys())
+        ranking = sorted(
+            (
+                (user_id, count, names.get(user_id, f"Membre {user_id}"))
+                for user_id, count in counts.items()
+            ),
+            key=lambda item: (-item[1], item[2].casefold()),
+        )
+        lines = ranking_lines(ranking)
+        embed = discord.Embed(
+            title=f"🔍 Nowel {_edition_year(event)} — votes nominatifs",
+            description="\n".join(lines) if lines else "Aucun vote pour le moment.",
+            color=NOWEL_GOLD,
+        )
+        embed.set_footer(text=f"{db.count_nowel_votes(guild_id)} vote(s) exprimé(s) • réservé aux organisateurs")
         await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    # ------------------------------------------------------------- /nowel reset
+
+    @nowel.command(
+        name="reset",
+        description="Remet l'event de Nowel à zéro (double confirmation, organisateurs)",
+    )
+    async def reset(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None:
+            await interaction.response.send_message("À utiliser dans un serveur.", ephemeral=True)
+            return
+        if not is_raid_organizer(interaction):
+            await interaction.response.send_message("Permission refusée.", ephemeral=True)
+            return
+
+        guild_id = interaction.guild.id
+        event = db.get_nowel_event(guild_id)
+        if event is None:
+            await interaction.response.send_message(
+                "Aucun event de Nowel en cours.", ephemeral=True
+            )
+            return
+
+        now = datetime.now(PARIS)
+        edition_year, close_at, reveal_at = nowel_deadlines(now)
+        embed = discord.Embed(
+            title="⚠️ Reset de l'event de Nowel — confirmation 1/2",
+            description=(
+                f"Cette action supprime **{db.count_nowel_votes(guild_id)} vote(s)** et "
+                f"**{len(db.list_nowel_bans(guild_id))} exclusion(s)**, remet les votes à zéro "
+                f"et repart sur de nouvelles dates :\n"
+                f"• Clôture : {format_dt_fr(close_at)}\n"
+                f"• Résultats : {format_dt_fr(reveal_at)}\n\n"
+                "L'embed déjà publié est conservé et sera rafraîchi."
+            ),
+            color=NOWEL_GOLD,
+        )
+        await interaction.response.send_message(
+            embed=embed, view=ResetConfirmView(self), ephemeral=True
+        )
+
+    async def confirm_reset_step_one(self, interaction: discord.Interaction) -> None:
+        """Premier clic : on redemande une seconde confirmation."""
+        if interaction.guild is None or not is_raid_organizer(interaction):
+            await interaction.response.send_message("Permission refusée.", ephemeral=True)
+            return
+        guild_id = interaction.guild.id
+        if db.get_nowel_event(guild_id) is None:
+            await interaction.response.edit_message(
+                content="Aucun event de Nowel en cours.", embed=None, view=None
+            )
+            return
+        await interaction.response.edit_message(
+            content=(
+                "🚨 **Dernière confirmation (2/2)** : les votes et exclusions de l'event de Nowel "
+                "vont être supprimés définitivement. Confirme pour valider."
+            ),
+            embed=None,
+            view=ResetFinalConfirmView(self),
+        )
+
+    async def abort_reset(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None or not is_raid_organizer(interaction):
+            await interaction.response.send_message("Permission refusée.", ephemeral=True)
+            return
+        await interaction.response.edit_message(
+            content="Reset annulé, l'event de Nowel est inchangé.", embed=None, view=None
+        )
+
+    async def apply_reset(self, interaction: discord.Interaction) -> None:
+        """Second clic : remise à zéro effective + rafraîchissement de l'embed."""
+        if interaction.guild is None or not is_raid_organizer(interaction):
+            await interaction.response.send_message("Permission refusée.", ephemeral=True)
+            return
+        guild_id = interaction.guild.id
+        event = db.get_nowel_event(guild_id)
+        if event is None:
+            await interaction.response.edit_message(
+                content="Aucun event de Nowel en cours.", embed=None, view=None
+            )
+            return
+
+        now = datetime.now(PARIS)
+        edition_year, close_at, reveal_at = nowel_deadlines(now)
+        removed = db.reset_nowel_edition(
+            guild_id=guild_id,
+            edition_year=edition_year,
+            close_at=close_at.isoformat(),
+            reveal_at=reveal_at.isoformat(),
+        )
+        fresh = db.get_nowel_event(guild_id)
+        await self._process_event(fresh, now, force=True)
+        logger.info(
+            "Nowel %s : reset par %s (%d vote(s), %d exclusion(s))",
+            guild_id,
+            interaction.user.id,
+            removed["votes"],
+            removed["bans"],
+        )
+        await interaction.response.edit_message(
+            content=(
+                f"✅ Event de Nowel **{edition_year}** réinitialisé : "
+                f"{removed['votes']} vote(s) et {removed['bans']} exclusion(s) supprimés.\n"
+                f"Nouvelles dates — clôture {format_dt_fr(close_at)}, résultats {format_dt_fr(reveal_at)}."
+            ),
+            embed=None,
+            view=None,
+        )
 
     # ------------------------------------------------------------ /nowel refresh
 

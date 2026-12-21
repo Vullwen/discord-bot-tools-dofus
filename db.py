@@ -2705,6 +2705,39 @@ def touch_nowel_stats(guild_id: int, when: str) -> None:
     _db().commit()
 
 
+def reset_nowel_edition(
+    *,
+    guild_id: int,
+    edition_year: int,
+    close_at: str,
+    reveal_at: str,
+) -> dict[str, int]:
+    """Remet l'event de Nowel à zéro : votes et exclusions supprimés, nouvelles dates.
+
+    L'embed déjà publié est conservé (même message), seules les données de l'event
+    repartent de zéro.
+    """
+    conn = _db()
+    removed_votes = conn.execute(
+        "DELETE FROM nowel_votes WHERE guild_id = ?", (guild_id,)
+    ).rowcount
+    removed_bans = conn.execute(
+        "DELETE FROM nowel_bans WHERE guild_id = ?", (guild_id,)
+    ).rowcount
+    conn.execute(
+        """
+        UPDATE nowel_events
+        SET edition_year = ?, close_at = ?, reveal_at = ?,
+            closed_at = NULL, revealed_at = NULL, results_message_id = NULL,
+            stats_updated_at = NULL
+        WHERE guild_id = ?
+        """,
+        (edition_year, close_at, reveal_at, guild_id),
+    )
+    conn.commit()
+    return {"votes": removed_votes, "bans": removed_bans}
+
+
 def ban_nowel_user(
     guild_id: int,
     user_id: int,

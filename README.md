@@ -167,7 +167,12 @@ Le Papa Nowel veut déterminer quelle belette a été la plus sage de l'année.
 - Pas d'inscription : `/nowel vote @membre` permet de voter pour **n'importe quelle
   belette** du serveur. Le vote est secret, **unique et définitif** (impossible de
   changer d'avis), pas de vote pour soi-même ni pour un bot.
-- `/nowel stats` (organisateurs) : même graphique anonyme en éphémère.
+- `/nowel stats` (organisateurs) : même graphique anonyme en éphémère, avec un
+  bouton **Désanonymiser** qui affiche le classement nominatif (le clic revérifie
+  les droits organisateur).
+- `/nowel reset` (organisateurs) : remet l'event à zéro (votes et exclusions
+  supprimés, nouvelles dates de clôture/révélation, embed conservé et rafraîchi),
+  avec **deux confirmations** successives.
 - `/nowel refresh` (organisateurs) : rafraîchit immédiatement l'embed de l'event
   (graphique, clôture, et publication des résultats si l'heure est passée) sans
   attendre le passage horaire.

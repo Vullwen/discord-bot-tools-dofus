@@ -542,3 +542,105 @@ async def test_refresh_without_event_or_with_deleted_message(tmp_path):
     broken = FakeInteraction(user=chef, guild=_guild(), channel=channel)
     await NowelCog.refresh.callback(cog, broken)
     assert "Impossible de rafraîchir l'embed" in broken.followup.messages[0][0]
+
+
+@pytest.mark.asyncio
+async def test_stats_button_reveals_names_only_for_organizers(tmp_path):
+    db.reset_for_tests(str(tmp_path / "t.db"))
+    channel = FakeChannel(100)
+    bot = FakeBot(channel=channel, users=[_user(3, "Bob")])
+    cog = NowelCog(bot)
+    chef = _user(1, "Chef", admin=True)
+    await NowelCog.summon.callback(
+        cog, FakeInteraction(user=chef, guild=_guild(), channel=channel)
+    )
+    db.cast_nowel_vote(GUILD_ID, 2, 3)
+    db.cast_nowel_vote(GUILD_ID, 4, 3)
+
+    stats = FakeInteraction(user=chef, guild=_guild(), channel=channel)
+    await NowelCog.stats.callback(cog, stats)
+    view = stats.response.messages[0][1]["view"]
+    assert view is not None
+    button = view.children[0]
+    assert button.label == "Désanonymiser"
+
+    # un membre simple qui tenterait de cliquer est refusé
+    denied = FakeInteraction(user=_user(9, "Belette"), guild=_guild(), channel=channel)
+    await button.callback(denied)
+    assert denied.response.messages[0][0] == "Permission refusée."
+
+    # l'admin voit le classement nominatif
+    revealed = FakeInteraction(user=_user(1, "Chef", admin=True), guild=_guild(), channel=channel)
+    await button.callback(revealed)
+    embed = revealed.response.messages[0][1]["embed"]
+    assert "votes nominatifs" in embed.title
+    assert "**Bob**" in embed.description
+    assert "<@3>" in embed.description
+    assert "2 vote(s)" in embed.description
+
+
+@pytest.mark.asyncio
+async def test_reset_requires_two_confirmations(tmp_path):
+    db.reset_for_tests(str(tmp_path / "t.db"))
+    channel = FakeChannel(100)
+    cog = NowelCog(FakeBot(channel=channel))
+    chef = _user(1, "Chef", admin=True)
+    await NowelCog.summon.callback(
+        cog, FakeInteraction(user=chef, guild=_guild(), channel=channel)
+    )
+    db.cast_nowel_vote(GUILD_ID, 2, 3)
+    db.ban_nowel_user(GUILD_ID, 5, banned_by=1, reason="Multi-comptes")
+
+    # un membre simple ne peut pas lancer le reset
+    denied = FakeInteraction(user=_user(2, "Belette"), guild=_guild(), channel=channel)
+    await NowelCog.reset.callback(cog, denied)
+    assert denied.response.messages[0][0] == "Permission refusée."
+
+    step1 = FakeInteraction(user=chef, guild=_guild(), channel=channel)
+    await NowelCog.reset.callback(cog, step1)
+    view = step1.response.messages[0][1]["view"]
+    assert "confirmation 1/2" in step1.response.messages[0][1]["embed"].title
+    assert db.count_nowel_votes(GUILD_ID) == 1  # rien n'est supprimé à ce stade
+
+    # premier clic : on demande une seconde confirmation, toujours rien de supprimé
+    await view.children[0].callback(step1)
+    content, kwargs = step1.response.edits[-1]
+    assert "2/2" in content
+    final_view = kwargs["view"]
+    assert db.count_nowel_votes(GUILD_ID) == 1
+
+    # un non-admin ne peut pas valider la seconde confirmation
+    intruder = FakeInteraction(user=_user(2, "Belette"), guild=_guild(), channel=channel)
+    await final_view.children[0].callback(intruder)
+    assert intruder.response.messages[0][0] == "Permission refusée."
+    assert db.count_nowel_votes(GUILD_ID) == 1
+
+    # second clic par l'admin : tout est remis à zéro et l'embed est rafraîchi
+    await final_view.children[0].callback(step1)
+    assert db.count_nowel_votes(GUILD_ID) == 0
+    assert db.list_nowel_bans(GUILD_ID) == []
+    event = db.get_nowel_event(GUILD_ID)
+    assert event["closed_at"] is None and event["revealed_at"] is None
+    assert _when(event, "close_at").hour == 23
+    assert "réinitialisé" in step1.response.edits[-1][0]
+    assert channel.sent[0].edits  # embed de l'event rafraîchi
+
+
+@pytest.mark.asyncio
+async def test_reset_can_be_aborted(tmp_path):
+    db.reset_for_tests(str(tmp_path / "t.db"))
+    channel = FakeChannel(100)
+    cog = NowelCog(FakeBot(channel=channel))
+    chef = _user(1, "Chef", admin=True)
+    await NowelCog.summon.callback(
+        cog, FakeInteraction(user=chef, guild=_guild(), channel=channel)
+    )
+    db.cast_nowel_vote(GUILD_ID, 2, 3)
+
+    step = FakeInteraction(user=chef, guild=_guild(), channel=channel)
+    await NowelCog.reset.callback(cog, step)
+    view = step.response.messages[0][1]["view"]
+    await view.children[1].callback(step)  # bouton Annuler
+
+    assert "annulé" in step.response.edits[-1][0]
+    assert db.count_nowel_votes(GUILD_ID) == 1
