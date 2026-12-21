@@ -58,6 +58,14 @@ HELP_SECTIONS = (
         ),
     ),
     (
+        "Nowel",
+        (
+            ("`/nowel summon`", "publie l'embed de l'event de Nowel dans le salon"),
+            ("`/nowel vote`", "vote pour la personne la plus sage de l'année"),
+            ("`/nowel stats`", "affiche les statistiques anonymisées de l'event"),
+        ),
+    ),
+    (
         "Metamob",
         (
             ("`/metamob help`", "explique comment lier ton compte Metamob"),

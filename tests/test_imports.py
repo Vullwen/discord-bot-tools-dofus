@@ -16,6 +16,7 @@ def test_import_cogs():
     import cogs.market  # noqa: F401
     import cogs.metamob  # noqa: F401
     import cogs.deathnote  # noqa: F401
+    import cogs.nowel  # noqa: F401
 
 
 def test_import_modules():

@@ -156,6 +156,26 @@ Seuls les admins bot (`bot_admin`, owner, admin Discord ou `ADMIN_IDS`) gèrent
 le panneau règlement et les demandes d'accueil ; le rôle `raid_manager` reste
 réservé aux raids.
 
+### Event de Nowel
+
+Le Papa Nowel veut déterminer quel guildeux a été le plus sage de l'année.
+
+- `/nowel summon` : publie l'embed de l'event dans le salon courant (organisateurs).
+  L'embed affiche les règles, l'image de Papa Nowel (DofusDB 872), les échéances
+  et les statistiques anonymisées.
+- Les membres s'inscrivent avec le bouton **🎅 Se présenter** de l'embed.
+- `/nowel vote @membre` : vote pour une seule personne (obligatoirement inscrite,
+  pas soi-même). Le vote reste secret et peut être changé jusqu'à la clôture.
+- `/nowel stats` : affiche les statistiques anonymisées (aucun pseudo, aucune
+  mention) : inscrits, votes exprimés, nombre de personnes en tête, répartition.
+  Les statistiques de l'embed sont rafraîchies toutes les 60 minutes.
+- Les votes ferment le **31 décembre à 23h59** (heure de Paris). Le **1er janvier
+  à 10h00**, le bot publie les résultats dans le même salon : classement
+  nominatif, mentions et avatar du gagnant (ex-aequo gérés).
+
+Relancer `/nowel summon` pendant un event en cours reposte simplement l'embed
+ailleurs sans effacer les inscriptions ni les votes déjà enregistrés.
+
 ### Autres modules
 
 - `/stuff refresh` : régénère le dernier stuff Dofusbook trouvé dans le salon.

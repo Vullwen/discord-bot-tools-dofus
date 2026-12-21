@@ -55,6 +55,7 @@ COGS = [
     "cogs.market",
     "cogs.metamob",
     "cogs.deathnote",
+    "cogs.nowel",
 ]
 
 

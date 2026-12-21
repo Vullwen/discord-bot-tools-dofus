@@ -406,6 +406,38 @@ def init(db_path: str = DB_PATH) -> None:
             FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE
         );
 
+        CREATE TABLE IF NOT EXISTS nowel_events (
+            guild_id             INTEGER PRIMARY KEY,
+            edition_year         INTEGER NOT NULL,
+            channel_id           INTEGER NOT NULL,
+            message_id           INTEGER,
+            results_message_id   INTEGER,
+            close_at             TEXT NOT NULL,
+            reveal_at            TEXT NOT NULL,
+            closed_at            TEXT,
+            revealed_at          TEXT,
+            stats_updated_at     TEXT,
+            created_by           INTEGER NOT NULL,
+            created_at           TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS nowel_participants (
+            guild_id      INTEGER NOT NULL,
+            user_id       INTEGER NOT NULL,
+            display_name  TEXT,
+            registered_at TEXT NOT NULL,
+            PRIMARY KEY (guild_id, user_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS nowel_votes (
+            guild_id   INTEGER NOT NULL,
+            voter_id   INTEGER NOT NULL,
+            target_id  INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (guild_id, voter_id)
+        );
+
         CREATE TABLE IF NOT EXISTS schema_migrations (
             version     TEXT PRIMARY KEY,
             description TEXT NOT NULL,
@@ -500,6 +532,11 @@ def _create_indexes() -> None:
             ON event_members(event_id, status, joined_at);
         CREATE INDEX IF NOT EXISTS idx_event_members_approval_message
             ON event_members(approval_message_id);
+
+        CREATE INDEX IF NOT EXISTS idx_nowel_votes_target
+            ON nowel_votes(guild_id, target_id);
+        CREATE INDEX IF NOT EXISTS idx_nowel_participants_guild
+            ON nowel_participants(guild_id, user_id);
         """
     )
 
@@ -2514,6 +2551,191 @@ def count_event_admin_votes(submission_id: int) -> int:
         (submission_id,),
     ).fetchone()
     return row["n"] if row else 0
+
+
+# ------------------------------------------------------------------- nowel
+
+
+def get_nowel_event(guild_id: int) -> Optional[sqlite3.Row]:
+    """Event de Nowel suivi pour cette guilde (édition courante ou dernière passée)."""
+    return _db().execute(
+        "SELECT * FROM nowel_events WHERE guild_id = ?", (guild_id,)
+    ).fetchone()
+
+
+def list_pending_nowel_events() -> list[sqlite3.Row]:
+    """Events de Nowel pas encore révélés (scheduler + ré-enregistrement des vues)."""
+    rows = _db().execute(
+        "SELECT * FROM nowel_events WHERE revealed_at IS NULL ORDER BY guild_id"
+    ).fetchall()
+    return list(rows)
+
+
+def start_nowel_edition(
+    *,
+    guild_id: int,
+    edition_year: int,
+    channel_id: int,
+    close_at: str,
+    reveal_at: str,
+    created_by: int,
+) -> None:
+    """Ouvre une nouvelle édition et remet inscriptions/votes à zéro."""
+    conn = _db()
+    conn.execute("DELETE FROM nowel_participants WHERE guild_id = ?", (guild_id,))
+    conn.execute("DELETE FROM nowel_votes WHERE guild_id = ?", (guild_id,))
+    conn.execute(
+        """
+        INSERT INTO nowel_events (
+            guild_id, edition_year, channel_id, message_id, results_message_id,
+            close_at, reveal_at, closed_at, revealed_at, stats_updated_at,
+            created_by, created_at
+        )
+        VALUES (?, ?, ?, NULL, NULL, ?, ?, NULL, NULL, NULL, ?, ?)
+        ON CONFLICT(guild_id) DO UPDATE SET
+            edition_year = excluded.edition_year,
+            channel_id = excluded.channel_id,
+            message_id = NULL,
+            results_message_id = NULL,
+            close_at = excluded.close_at,
+            reveal_at = excluded.reveal_at,
+            closed_at = NULL,
+            revealed_at = NULL,
+            stats_updated_at = NULL,
+            created_by = excluded.created_by,
+            created_at = excluded.created_at
+        """,
+        (
+            guild_id,
+            edition_year,
+            channel_id,
+            close_at,
+            reveal_at,
+            created_by,
+            _now_iso(),
+        ),
+    )
+    conn.commit()
+
+
+def set_nowel_message(guild_id: int, channel_id: int, message_id: int) -> None:
+    """Mémorise l'embed d'event (reposté par /nowel summon) à mettre à jour."""
+    _db().execute(
+        "UPDATE nowel_events SET channel_id = ?, message_id = ? WHERE guild_id = ?",
+        (channel_id, message_id, guild_id),
+    )
+    _db().commit()
+
+
+def add_nowel_participant(guild_id: int, user_id: int, display_name: Optional[str]) -> bool:
+    """Inscrit un membre. Renvoie True si l'inscription est nouvelle."""
+    cursor = _db().execute(
+        """
+        INSERT INTO nowel_participants (guild_id, user_id, display_name, registered_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(guild_id, user_id) DO NOTHING
+        """,
+        (guild_id, user_id, display_name, _now_iso()),
+    )
+    _db().commit()
+    return cursor.rowcount > 0
+
+
+def is_nowel_participant(guild_id: int, user_id: int) -> bool:
+    row = _db().execute(
+        "SELECT 1 AS ok FROM nowel_participants WHERE guild_id = ? AND user_id = ?",
+        (guild_id, user_id),
+    ).fetchone()
+    return row is not None
+
+
+def list_nowel_participants(guild_id: int) -> list[sqlite3.Row]:
+    rows = _db().execute(
+        "SELECT * FROM nowel_participants WHERE guild_id = ? ORDER BY registered_at, user_id",
+        (guild_id,),
+    ).fetchall()
+    return list(rows)
+
+
+def count_nowel_participants(guild_id: int) -> int:
+    row = _db().execute(
+        "SELECT COUNT(*) AS n FROM nowel_participants WHERE guild_id = ?", (guild_id,)
+    ).fetchone()
+    return row["n"] if row else 0
+
+
+def set_nowel_vote(guild_id: int, voter_id: int, target_id: int) -> None:
+    """Enregistre le vote unique d'un inscrit (remplace le précédent)."""
+    now = _now_iso()
+    _db().execute(
+        """
+        INSERT INTO nowel_votes (guild_id, voter_id, target_id, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(guild_id, voter_id) DO UPDATE SET
+            target_id = excluded.target_id,
+            updated_at = excluded.updated_at
+        """,
+        (guild_id, voter_id, target_id, now, now),
+    )
+    _db().commit()
+
+
+def get_nowel_vote(guild_id: int, voter_id: int) -> Optional[sqlite3.Row]:
+    return _db().execute(
+        "SELECT * FROM nowel_votes WHERE guild_id = ? AND voter_id = ?",
+        (guild_id, voter_id),
+    ).fetchone()
+
+
+def count_nowel_votes(guild_id: int) -> int:
+    row = _db().execute(
+        "SELECT COUNT(*) AS n FROM nowel_votes WHERE guild_id = ?", (guild_id,)
+    ).fetchone()
+    return row["n"] if row else 0
+
+
+def get_nowel_vote_counts(guild_id: int) -> dict[int, int]:
+    """Votes reçus par personne (cibles encore inscrites uniquement)."""
+    rows = _db().execute(
+        """
+        SELECT v.target_id AS target_id, COUNT(*) AS n
+        FROM nowel_votes v
+        JOIN nowel_participants p
+          ON p.guild_id = v.guild_id AND p.user_id = v.target_id
+        WHERE v.guild_id = ?
+        GROUP BY v.target_id
+        """,
+        (guild_id,),
+    ).fetchall()
+    return {row["target_id"]: row["n"] for row in rows}
+
+
+def mark_nowel_closed(guild_id: int, when: str) -> None:
+    _db().execute(
+        "UPDATE nowel_events SET closed_at = ? WHERE guild_id = ? AND closed_at IS NULL",
+        (when, guild_id),
+    )
+    _db().commit()
+
+
+def mark_nowel_revealed(guild_id: int, when: str, results_message_id: Optional[int]) -> None:
+    _db().execute(
+        """
+        UPDATE nowel_events
+        SET revealed_at = ?, results_message_id = COALESCE(?, results_message_id)
+        WHERE guild_id = ?
+        """,
+        (when, results_message_id, guild_id),
+    )
+    _db().commit()
+
+
+def touch_nowel_stats(guild_id: int, when: str) -> None:
+    _db().execute(
+        "UPDATE nowel_events SET stats_updated_at = ? WHERE guild_id = ?",
+        (when, guild_id),
+    )
+    _db().commit()
 
 
 # ----------------------------------------------------------------- helpers tests
