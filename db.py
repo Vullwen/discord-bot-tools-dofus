@@ -438,6 +438,15 @@ def init(db_path: str = DB_PATH) -> None:
             PRIMARY KEY (guild_id, voter_id)
         );
 
+        CREATE TABLE IF NOT EXISTS nowel_bans (
+            guild_id   INTEGER NOT NULL,
+            user_id    INTEGER NOT NULL,
+            reason     TEXT,
+            banned_by  INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (guild_id, user_id)
+        );
+
         CREATE TABLE IF NOT EXISTS schema_migrations (
             version     TEXT PRIMARY KEY,
             description TEXT NOT NULL,
@@ -537,6 +546,8 @@ def _create_indexes() -> None:
             ON nowel_votes(guild_id, target_id);
         CREATE INDEX IF NOT EXISTS idx_nowel_participants_guild
             ON nowel_participants(guild_id, user_id);
+        CREATE INDEX IF NOT EXISTS idx_nowel_bans_guild
+            ON nowel_bans(guild_id, user_id);
         """
     )
 
@@ -2584,6 +2595,7 @@ def start_nowel_edition(
     conn = _db()
     conn.execute("DELETE FROM nowel_participants WHERE guild_id = ?", (guild_id,))
     conn.execute("DELETE FROM nowel_votes WHERE guild_id = ?", (guild_id,))
+    conn.execute("DELETE FROM nowel_bans WHERE guild_id = ?", (guild_id,))
     conn.execute(
         """
         INSERT INTO nowel_events (
@@ -2736,6 +2748,76 @@ def touch_nowel_stats(guild_id: int, when: str) -> None:
         (when, guild_id),
     )
     _db().commit()
+
+
+def ban_nowel_user(
+    guild_id: int,
+    user_id: int,
+    *,
+    banned_by: int,
+    reason: Optional[str] = None,
+) -> dict[str, int]:
+    """Exclut un compte de l'event (multi-comptes) et annule ses votes.
+
+    Supprime : son inscription, son propre vote, et les votes qui visaient son
+    compte (leurs auteurs pourront voter à nouveau). Renvoie le décompte de ce
+    qui a été annulé.
+    """
+    conn = _db()
+    removed_participant = conn.execute(
+        "DELETE FROM nowel_participants WHERE guild_id = ? AND user_id = ?",
+        (guild_id, user_id),
+    ).rowcount
+    removed_own_vote = conn.execute(
+        "DELETE FROM nowel_votes WHERE guild_id = ? AND voter_id = ?",
+        (guild_id, user_id),
+    ).rowcount
+    removed_received = conn.execute(
+        "DELETE FROM nowel_votes WHERE guild_id = ? AND target_id = ?",
+        (guild_id, user_id),
+    ).rowcount
+    conn.execute(
+        """
+        INSERT INTO nowel_bans (guild_id, user_id, reason, banned_by, created_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(guild_id, user_id) DO UPDATE SET
+            reason = excluded.reason,
+            banned_by = excluded.banned_by,
+            created_at = excluded.created_at
+        """,
+        (guild_id, user_id, reason, banned_by, _now_iso()),
+    )
+    conn.commit()
+    return {
+        "participant": removed_participant,
+        "own_vote": removed_own_vote,
+        "received_votes": removed_received,
+    }
+
+
+def unban_nowel_user(guild_id: int, user_id: int) -> bool:
+    cursor = _db().execute(
+        "DELETE FROM nowel_bans WHERE guild_id = ? AND user_id = ?",
+        (guild_id, user_id),
+    )
+    _db().commit()
+    return cursor.rowcount > 0
+
+
+def is_nowel_banned(guild_id: int, user_id: int) -> bool:
+    row = _db().execute(
+        "SELECT 1 AS ok FROM nowel_bans WHERE guild_id = ? AND user_id = ?",
+        (guild_id, user_id),
+    ).fetchone()
+    return row is not None
+
+
+def list_nowel_bans(guild_id: int) -> list[sqlite3.Row]:
+    rows = _db().execute(
+        "SELECT * FROM nowel_bans WHERE guild_id = ? ORDER BY created_at, user_id",
+        (guild_id,),
+    ).fetchall()
+    return list(rows)
 
 
 # ----------------------------------------------------------------- helpers tests

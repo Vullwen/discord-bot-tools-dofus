@@ -172,6 +172,11 @@ Le Papa Nowel veut déterminer quel guildeux a été le plus sage de l'année.
 - Les votes ferment le **31 décembre à 23h59** (heure de Paris). Le **1er janvier
   à 10h00**, le bot publie les résultats dans le même salon : classement
   nominatif, mentions et avatar du gagnant (ex-aequo gérés).
+- `/nowel ban @membre [raison]` (organisateurs) : exclut un compte de l'event pour
+  empêcher les votes multi-comptes. Le compte exclu ne peut plus s'inscrire ni
+  voter, son inscription et son vote sont annulés, et les votes qui visaient son
+  compte aussi (leurs auteurs peuvent revoter). `/nowel unban @membre` réintègre
+  le compte. Les bans sont remis à zéro à chaque nouvelle édition.
 
 Relancer `/nowel summon` pendant un event en cours reposte simplement l'embed
 ailleurs sans effacer les inscriptions ni les votes déjà enregistrés.

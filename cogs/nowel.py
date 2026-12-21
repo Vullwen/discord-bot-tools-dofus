@@ -7,6 +7,8 @@
   toutes les 60 minutes.
 - Les votes ferment le 31 décembre à 23h59 et le résultat est révélé le
   1er janvier suivant : classement nominatif, mentions et avatar du gagnant.
+- `/nowel ban @membre` exclut un compte multiple de l'event et annule ses votes
+  (`/nowel unban @membre` pour revenir en arrière).
 """
 from __future__ import annotations
 
@@ -124,7 +126,8 @@ def nowel_event_embed(
             "**Comment participer ?**\n"
             "1️⃣ Inscris-toi avec le bouton **🎅 Se présenter** ci-dessous.\n"
             "2️⃣ Une fois inscrit, vote pour **une seule personne** avec `/nowel vote @pseudo`.\n"
-            "3️⃣ Ton vote reste secret et tu peux changer d'avis jusqu'à la clôture.\n\n"
+            "3️⃣ Ton vote reste secret et tu peux changer d'avis jusqu'à la clôture.\n"
+            "4️⃣ Un seul compte par personne : les comptes multiples sont exclus de l'event.\n\n"
             f"🕛 **Clôture des votes :** {format_dt_fr(close_at)}\n"
             f"🎁 **Résultats :** le {format_dt_fr(reveal_at)}, avec le grand gagnant et sa pp !"
         ),
@@ -415,9 +418,20 @@ class NowelCog(commands.Cog):
             )
             return
 
+        if db.is_nowel_banned(guild_id, interaction.user.id):
+            await interaction.response.send_message(
+                "Ton compte est exclu de l'event de Nowel (un seul compte par personne).",
+                ephemeral=True,
+            )
+            return
         if membre.id == interaction.user.id:
             await interaction.response.send_message(
                 "Papa Nowel refuse que tu votes pour toi-même 🎅", ephemeral=True
+            )
+            return
+        if db.is_nowel_banned(guild_id, membre.id):
+            await interaction.response.send_message(
+                f"**{membre.display_name}** est exclu(e) de l'event de Nowel.", ephemeral=True
             )
             return
         if not db.is_nowel_participant(guild_id, interaction.user.id):
@@ -444,6 +458,80 @@ class NowelCog(commands.Cog):
             f"\nTon vote reste secret et tu peux le changer jusqu'au {format_dt_fr(close_at)}."
         )
         await interaction.response.send_message(content, ephemeral=True)
+
+    # ------------------------------------------------------------- /nowel ban
+
+    @nowel.command(name="ban", description="Exclut un compte de l'event (multi-comptes)")
+    @app_commands.describe(
+        membre="Compte à exclure de l'event de Nowel",
+        raison="Raison affichée aux organisateurs (optionnel)",
+    )
+    async def ban(
+        self,
+        interaction: discord.Interaction,
+        membre: discord.Member,
+        raison: Optional[str] = None,
+    ) -> None:
+        if interaction.guild is None:
+            await interaction.response.send_message("À utiliser dans un serveur.", ephemeral=True)
+            return
+        if not is_raid_organizer(interaction):
+            await interaction.response.send_message("Permission refusée.", ephemeral=True)
+            return
+
+        guild_id = interaction.guild.id
+        event = db.get_nowel_event(guild_id)
+        if event is None or event["revealed_at"] is not None:
+            await interaction.response.send_message(
+                "Aucun event de Nowel en cours.", ephemeral=True
+            )
+            return
+
+        clean_reason = (raison or "").strip() or "Multi-comptes"
+        removed = db.ban_nowel_user(
+            guild_id,
+            membre.id,
+            banned_by=interaction.user.id,
+            reason=clean_reason,
+        )
+        details = []
+        if removed["participant"]:
+            details.append("inscription annulée")
+        if removed["own_vote"]:
+            details.append("son vote annulé")
+        if removed["received_votes"]:
+            details.append(
+                f"{removed['received_votes']} vote(s) qui le visaient annulé(s) "
+                "(leurs auteurs peuvent revoter)"
+            )
+        suffix = f"\n{', '.join(details)}." if details else "\nAucune inscription ni vote à annuler."
+        await interaction.response.send_message(
+            f"🚫 **{membre.display_name}** est exclu(e) de l'event de Nowel "
+            f"(compte unique par personne).{suffix}",
+            ephemeral=True,
+        )
+
+    @nowel.command(name="unban", description="Réintègre un compte exclu de l'event")
+    @app_commands.describe(membre="Compte à réintégrer")
+    async def unban(self, interaction: discord.Interaction, membre: discord.Member) -> None:
+        if interaction.guild is None:
+            await interaction.response.send_message("À utiliser dans un serveur.", ephemeral=True)
+            return
+        if not is_raid_organizer(interaction):
+            await interaction.response.send_message("Permission refusée.", ephemeral=True)
+            return
+
+        guild_id = interaction.guild.id
+        if db.unban_nowel_user(guild_id, membre.id):
+            await interaction.response.send_message(
+                f"✅ **{membre.display_name}** peut à nouveau s'inscrire à l'event de Nowel "
+                "(il/elle doit se réinscrire avec le bouton 🎅).",
+                ephemeral=True,
+            )
+            return
+        await interaction.response.send_message(
+            f"**{membre.display_name}** n'est pas exclu(e) de l'event de Nowel.", ephemeral=True
+        )
 
     # ------------------------------------------------------------- /nowel stats
 
@@ -491,6 +579,13 @@ class NowelCog(commands.Cog):
             await interaction.response.send_message(
                 f"Les votes sont clos depuis le {format_dt_fr(close_at)}. "
                 "Rendez-vous le 1er janvier pour les résultats ! 🎁",
+                ephemeral=True,
+            )
+            return
+
+        if db.is_nowel_banned(guild_id, interaction.user.id):
+            await interaction.response.send_message(
+                "Ton compte est exclu de l'event de Nowel (un seul compte par personne).",
                 ephemeral=True,
             )
             return

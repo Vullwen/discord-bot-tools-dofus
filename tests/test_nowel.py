@@ -209,6 +209,60 @@ def test_new_edition_resets_participants_and_votes(tmp_path):
     assert db.count_nowel_votes(GUILD_ID) == 0
 
 
+def test_ban_removes_registration_and_votes(tmp_path):
+    db.reset_for_tests(str(tmp_path / "t.db"))
+    db.start_nowel_edition(
+        guild_id=GUILD_ID,
+        edition_year=2026,
+        channel_id=100,
+        close_at="2026-12-31T23:59:00+01:00",
+        reveal_at="2027-01-01T10:00:00+01:00",
+        created_by=1,
+    )
+    for user_id in (1, 2, 3):
+        db.add_nowel_participant(GUILD_ID, user_id, f"user-{user_id}")
+    db.set_nowel_vote(GUILD_ID, 1, 3)
+    db.set_nowel_vote(GUILD_ID, 3, 2)
+
+    removed = db.ban_nowel_user(GUILD_ID, 3, banned_by=1, reason="Multi-comptes")
+
+    assert removed == {"participant": 1, "own_vote": 1, "received_votes": 1}
+    assert db.is_nowel_banned(GUILD_ID, 3) is True
+    assert db.count_nowel_participants(GUILD_ID) == 2
+    assert db.count_nowel_votes(GUILD_ID) == 0
+    assert db.get_nowel_vote_counts(GUILD_ID) == {}
+    assert db.get_nowel_vote(GUILD_ID, 1) is None
+
+    assert db.unban_nowel_user(GUILD_ID, 3) is True
+    assert db.is_nowel_banned(GUILD_ID, 3) is False
+    assert db.unban_nowel_user(GUILD_ID, 3) is False
+    assert [row["user_id"] for row in db.list_nowel_bans(GUILD_ID)] == []
+
+
+def test_new_edition_clears_bans(tmp_path):
+    db.reset_for_tests(str(tmp_path / "t.db"))
+    db.start_nowel_edition(
+        guild_id=GUILD_ID,
+        edition_year=2026,
+        channel_id=100,
+        close_at="2026-12-31T23:59:00+01:00",
+        reveal_at="2027-01-01T10:00:00+01:00",
+        created_by=1,
+    )
+    db.ban_nowel_user(GUILD_ID, 3, banned_by=1, reason="Multi-comptes")
+
+    db.start_nowel_edition(
+        guild_id=GUILD_ID,
+        edition_year=2027,
+        channel_id=100,
+        close_at="2027-12-31T23:59:00+01:00",
+        reveal_at="2028-01-01T10:00:00+01:00",
+        created_by=1,
+    )
+
+    assert db.is_nowel_banned(GUILD_ID, 3) is False
+
+
 # -------------------------------------------------------------------- commandes
 
 
@@ -413,6 +467,72 @@ async def test_scheduler_reveals_even_without_any_vote(tmp_path):
     results = channel.sent[1]
     assert "Aucun vote" in results.embed.description
     assert db.get_nowel_event(GUILD_ID)["revealed_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_ban_command_blocks_registration_and_votes(tmp_path):
+    db.reset_for_tests(str(tmp_path / "t.db"))
+    channel = FakeChannel(100)
+    cog = NowelCog(FakeBot(channel=channel))
+    chef = _user(1, "Chef", admin=True)
+    chef_interaction = FakeInteraction(user=chef, guild=_guild(), channel=channel)
+    await NowelCog.summon.callback(cog, chef_interaction)
+
+    alice = _user(2, "Alice")
+    double = _user(3, "Sosie")
+    for user in (alice, double):
+        await cog.register(FakeInteraction(user=user, guild=_guild(), channel=channel))
+    await NowelCog.vote.callback(
+        cog, FakeInteraction(user=alice, guild=_guild(), channel=channel), double
+    )
+    await NowelCog.vote.callback(
+        cog, FakeInteraction(user=double, guild=_guild(), channel=channel), alice
+    )
+
+    # un membre simple ne peut pas bannir
+    denied = FakeInteraction(user=alice, guild=_guild(), channel=channel)
+    await NowelCog.ban.callback(cog, denied, double, None)
+    assert denied.response.messages[0][0] == "Permission refusée."
+
+    # un organisateur exclut le second compte
+    ban = FakeInteraction(user=chef, guild=_guild(), channel=channel)
+    await NowelCog.ban.callback(cog, ban, double, "deuxième compte")
+    message = ban.response.messages[0][0]
+    assert "exclu" in message
+    assert "inscription annulée" in message
+    assert "son vote annulé" in message
+    assert "1 vote(s) qui le visaient" in message
+    assert db.is_nowel_banned(GUILD_ID, 3) is True
+    assert db.count_nowel_participants(GUILD_ID) == 1
+    assert db.count_nowel_votes(GUILD_ID) == 0
+
+    # le compte exclu ne peut plus s'inscrire ni voter, et personne ne vote pour lui
+    retry_register = FakeInteraction(user=double, guild=_guild(), channel=channel)
+    await cog.register(retry_register)
+    assert "exclu" in retry_register.response.messages[0][0]
+
+    retry_vote = FakeInteraction(user=double, guild=_guild(), channel=channel)
+    await NowelCog.vote.callback(cog, retry_vote, alice)
+    assert "exclu" in retry_vote.response.messages[0][0]
+
+    target_vote = FakeInteraction(user=alice, guild=_guild(), channel=channel)
+    await NowelCog.vote.callback(cog, target_vote, double)
+    assert "exclu" in target_vote.response.messages[0][0]
+
+    # Alice peut revoter pour un compte valide
+    other = _user(4, "Bob")
+    await cog.register(FakeInteraction(user=other, guild=_guild(), channel=channel))
+    valid = FakeInteraction(user=alice, guild=_guild(), channel=channel)
+    await NowelCog.vote.callback(cog, valid, other)
+    assert "Vote enregistré" in valid.response.messages[0][0]
+
+    # unban : le compte peut se réinscrire
+    unban = FakeInteraction(user=chef, guild=_guild(), channel=channel)
+    await NowelCog.unban.callback(cog, unban, double)
+    assert "peut à nouveau s'inscrire" in unban.response.messages[0][0]
+    again = FakeInteraction(user=double, guild=_guild(), channel=channel)
+    await cog.register(again)
+    assert "Inscription enregistrée" in again.response.messages[0][0]
 
 
 def test_register_view_keeps_persistent_custom_id():
